@@ -6,6 +6,8 @@ Self-hosted and single-tenant: each install runs in your own Cloudflare account,
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/brendanoconnellwp/cloudflare-agent-studio)
 
+![Agent Studio: agent editor with the playground on the right](docs/studio.png)
+
 ## Quick start
 
 **One click.** Press the button above. Cloudflare copies this repo into your GitHub account, creates the D1 database and queue, builds the code-execution container, deploys one Worker and applies the database migrations. It asks for two secrets:
@@ -54,12 +56,104 @@ packages/schema  Zod config types, model catalog, D1 queries
 migrations/      D1 migrations
 ```
 
+## Architecture
+
+Everything runs in one Worker in your account. The studio API owns the config in D1; each chat session is its own Durable Object that reads its pinned config version and calls models through your AI Gateway.
+
+```mermaid
+flowchart LR
+  browser([Browser])
+  callers([Webhook callers<br/>Email · other Workers])
+
+  subgraph worker["agent-studio Worker"]
+    assets[Static UI<br/>React]
+    login[Login<br/>ADMIN_PASSWORD]
+    api[Studio API<br/>/api/*]
+    hooks[Webhooks<br/>/hooks/*]
+    handlers[cron · email · queue<br/>handlers]
+    subgraph dos["Durable Objects"]
+      agent[ConfigAgent<br/>one per chat session]
+      mcp[McpConnection<br/>one per MCP app]
+      sandbox[CodeSandbox<br/>container per session]
+    end
+  end
+
+  d1[(D1<br/>agents · versions · tools<br/>secrets · triggers · runs)]
+  search[(AI Search<br/>one instance per agent)]
+  gateway[AI Gateway]
+  models[Workers AI<br/>+ model catalog]
+  ext[External APIs<br/>and MCP servers]
+
+  browser --> assets
+  browser --> login --> api
+  browser -- "/agents/* WebSocket" --> agent
+  callers --> hooks
+  callers --> handlers
+  api --> d1
+  api --> mcp
+  hooks --> agent
+  handlers --> agent
+  agent --> d1
+  agent --> gateway --> models
+  agent --> search
+  agent --> sandbox
+  agent --> mcp --> ext
+  agent -- "custom HTTP tools<br/>egress allowlist" --> ext
 ```
-browser ──login──► Worker ──/api/*──► D1 (agents, agent_versions, …)
-                     │
-                     └─/agents/* (HTTP + WebSocket)──► ConfigAgent DO "<agentId>__<sessionId>"
-                                                         ├─ loads its pinned config version from D1
-                                                         └─ streamText via createAI → AI Gateway → Workers AI / catalog
+
+### A chat turn
+
+A session pins the config version it started on, so saving a new version never changes a conversation mid-flight.
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant B as Browser (playground)
+  participant W as Worker
+  participant A as ConfigAgent DO<br/>agentId__sessionId
+  participant D as D1
+  participant G as AI Gateway → model
+  participant T as Tools
+
+  B->>W: WebSocket /agents/config-agent/… (session cookie)
+  W->>W: check login
+  W->>A: route to the session's Durable Object
+  B->>A: user message
+  A->>D: load pinned config version (first turn pins it)
+  A->>A: build tools from config<br/>(built-ins, custom HTTP, MCP, knowledge)
+  loop up to "max steps per turn"
+    A->>G: streamText (tagged tenant/agent/version/session)
+    G-->>A: tokens / tool calls
+    opt tool call
+      alt needs approval
+        A-->>B: ask Approve / Deny
+        B->>A: decision
+      end
+      A->>T: run tool (egress allowlist applies)
+      T-->>A: result
+    end
+  end
+  A-->>B: streamed reply
+  A->>D: record run (tokens, est. cost, tools)
+```
+
+### Triggers
+
+Triggers run an agent with nobody chatting. All four kinds end in the same place: the trigger's prompt template is filled in and sent to a ConfigAgent session running the agent's **published** version.
+
+```mermaid
+flowchart LR
+  cron["Cron tick<br/>every minute"] -->|due schedules,<br/>claimed atomically| fire
+  hook["POST /hooks/:id<br/>bearer token"] --> fire
+  mail["Email Routing"] --> fire
+  queue["Queue<br/>agent-studio-tasks"] --> fire
+  fire["fireTrigger<br/>render prompt template"] --> session{"Memory"}
+  session -->|new conversation| fresh[New ConfigAgent session]
+  session -->|continue| same[Same session every run]
+  fresh --> run[Run headless turn] --> runs[(runs table)]
+  same --> run
+  run -.->|email| reply[Reply in thread]
+  run -.->|webhook, wait mode| resp[HTTP response with output]
 ```
 
 Chat sessions keep their state in Durable Object storage, so a redeploy only drops open connections for a moment; the playground reconnects and the conversation is still there.
