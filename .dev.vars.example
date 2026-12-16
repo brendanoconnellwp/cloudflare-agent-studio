@@ -1,0 +1,7 @@
+# Copy to .dev.vars for local dev (`pnpm run setup --local` does it for you).
+# On the Deploy to Cloudflare page these are asked for as secrets.
+
+# Password for the studio login page. Leave empty in local dev to skip the login.
+ADMIN_PASSWORD=
+# Encrypts stored API keys. Any long random string (e.g. `openssl rand -base64 32`). Never change it once set.
+SECRETS_KEY=

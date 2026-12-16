@@ -1,0 +1,54 @@
+{
+  "name": "agent-studio",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "packageManager": "pnpm@10.33.2",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "deploy": "vite build && wrangler deploy && pnpm run db:migrate:remote",
+    "setup": "node scripts/setup.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.app.json && tsc --noEmit -p tsconfig.worker.json && pnpm -r typecheck",
+    "types": "wrangler types",
+    "db:migrate:local": "wrangler d1 migrations apply DB --local -c wrangler.jsonc",
+    "db:migrate:remote": "wrangler d1 migrations apply DB --remote -c wrangler.jsonc"
+  },
+  "cloudflare": {
+    "bindings": {
+      "ADMIN_PASSWORD": {
+        "description": "Password for the studio login page. Pick something long; anyone with it can run agents on your account."
+      },
+      "SECRETS_KEY": {
+        "description": "Encrypts the API keys you store in the studio. Any long random string works, e.g. the output of `openssl rand -base64 32`. **Never change it later**: stored secrets would become unreadable."
+      }
+    }
+  },
+  "dependencies": {
+    "@agent-studio/schema": "workspace:*",
+    "@ai-sdk/react": "^4.0.199",
+    "@cloudflare/ai-chat": "^0.12.6",
+    "agents": "^0.36.0",
+    "ai": "^7.1.4",
+    "fflate": "0.8.2",
+    "hono": "^5.0.1",
+    "mimetext": "3.0.28",
+    "postal-mime": "2.7.6",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "^1.72.1",
+    "@cloudflare/workers-types": "^5.20261209.1",
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^5.9.3",
+    "vite": "^8.4.2",
+    "wrangler": "^4.173.1"
+  }
+}

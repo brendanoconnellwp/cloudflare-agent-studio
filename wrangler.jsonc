@@ -1,0 +1,67 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  // One Worker: the React UI (static assets), the /api config endpoints, agent
+  // chat sessions (Durable Objects), MCP connections, code sandboxes and every
+  // trigger (cron, webhook, email, queue).
+  //
+  // Resource ids are left out on purpose: `wrangler deploy` and the Deploy to
+  // Cloudflare button create the D1 database and queue on first deploy.
+  "name": "agent-studio",
+  "main": "./worker/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*", "/agents/*", "/hooks/*"]
+  },
+  "ai": { "binding": "AI", "remote": true },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "agent-studio",
+      "migrations_dir": "./migrations"
+    }
+  ],
+  // Knowledge search: one AI Search instance per agent inside this namespace.
+  // AI Search has no local emulation, so dev always talks to your account.
+  "ai_search_namespaces": [{ "binding": "AI_SEARCH", "namespace": "default", "remote": true }],
+  "durable_objects": {
+    "bindings": [
+      { "name": "ConfigAgent", "class_name": "ConfigAgent" },
+      { "name": "McpConnection", "class_name": "McpConnection" },
+      { "name": "CodeSandbox", "class_name": "CodeSandbox" }
+    ]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["ConfigAgent"] },
+    { "tag": "v2", "new_sqlite_classes": ["McpConnection", "CodeSandbox"] }
+  ],
+  // Code execution: one container per chat session, attached to CodeSandbox.
+  // Needs the Workers Paid plan. Deploying builds the image (Workers Builds has
+  // Docker; a local `pnpm run deploy` needs Docker running).
+  "containers": [
+    {
+      "class_name": "CodeSandbox",
+      "scheduling_policy": "durable_object",
+      "images": { "py": { "dockerfile": "./sandbox/Dockerfile" } }
+    }
+  ],
+  "dev": {
+    // The Vite plugin can't run containers on Windows (WSL only). Set to true on
+    // macOS/Linux/WSL with Docker running to develop code execution locally.
+    "enable_containers": false
+  },
+  // Cron triggers: one tick a minute fires every agent schedule that is due
+  // (schedules live in D1, so adding one never needs a redeploy).
+  "triggers": { "crons": ["* * * * *"] },
+  // Queue triggers: other Workers send {"trigger": "<id>", "data": {...}} here.
+  "queues": {
+    "consumers": [{ "queue": "agent-studio-tasks", "max_batch_size": 10, "max_batch_timeout": 5 }]
+  },
+  "vars": {
+    "TENANT_ID": "default",
+    // "default" is auto-created by Cloudflare on first use.
+    "AI_GATEWAY_ID": "default"
+  },
+  "observability": { "enabled": true }
+}
