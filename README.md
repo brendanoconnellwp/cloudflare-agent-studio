@@ -249,7 +249,7 @@ Local dev caveats:
 
 - **Login.** The studio API and chat sessions need a session cookie, issued for `ADMIN_PASSWORD` and signed with it (changing the password signs everyone out). With no password set, a deployed studio refuses every request and shows how to set one; only `localhost` opens without it.
 - **Webhooks** (`/hooks/*`) skip the login and check their own per-trigger token.
-- **Cloudflare Access** works on top if you want SSO: protect the Worker's hostname and add a **Bypass** policy for `/hooks/*`.
+- **Cloudflare Access** works on top if you want SSO: protect the Worker's hostname and its preview URLs (`*-agent-studio.<subdomain>.workers.dev`), and add a **Bypass** policy for `/hooks` only (webhooks carry their own tokens). MCP OAuth callbacks need no bypass: they return to your own signed-in browser.
 - **Secrets** you store in the studio are AES-GCM encrypted in D1 with `SECRETS_KEY` and are write-only from the UI.
 - The Worker refuses cross-site requests that carry the cookie (form posts, cross-site WebSockets).
 
